@@ -1,0 +1,4 @@
+comparison,difference,ci95,ci_excludes_zero
+XGBoost minus LogReg (PR-AUC),0.046,"[0.040, 0.051]",True
+XGBoost minus DecisionTree (PR-AUC),0.063,"[0.058, 0.069]",True
+XGBoost minus RandomForest (PR-AUC),0.011,"[0.008, 0.014]",True

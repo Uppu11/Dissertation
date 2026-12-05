@@ -1,0 +1,28 @@
+{
+  "rows_used": 142193,
+  "n_train": 106644,
+  "n_test": 35549,
+  "positive_rate_all": 0.22418121848473554,
+  "positive_rate_train": 0.2241851393421102,
+  "positive_rate_test": 0.2241694562434949,
+  "xgboost": true,
+  "n_boot": 1000,
+  "seed": 42,
+  "sklearn": "1.9.0",
+  "xgboost_version": "3.4.1",
+  "best_model": "XGBoost",
+  "calibration_carried_forward": "isotonic",
+  "t_star": 0.165,
+  "calibration_difference_uncal_minus_isotonic": {
+    "ECE_uncal_minus_isotonic": 0.0009726118116554936,
+    "ECE_diff_ci95": [
+      -0.002012262250209427,
+      0.003940424756532016
+    ],
+    "Brier_uncal_minus_isotonic": 0.00013571896844462306,
+    "Brier_diff_ci95": [
+      -1.3752577150526181e-05,
+      0.00028849435425971524
+    ]
+  }
+}

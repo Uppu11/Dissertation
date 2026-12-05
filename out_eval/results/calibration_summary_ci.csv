@@ -1,0 +1,4 @@
+model,calibration,Brier,Brier_ci95,ECE,ECE_ci95,PR_AUC
+XGBoost,uncalibrated,0.1090,"[0.1069, 0.1110]",0.0050,"[0.0040, 0.0093]",0.713
+XGBoost,sigmoid,0.1104,"[0.1082, 0.1126]",0.0328,"[0.0296, 0.0364]",0.713
+XGBoost,isotonic,0.1089,"[0.1068, 0.1109]",0.0040,"[0.0035, 0.0084]",0.713
