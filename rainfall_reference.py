@@ -1,39 +1,3 @@
-"""
-======================================================================
-Upasana — "Rain tomorrow?" as a CALIBRATED, COST-AWARE, EXPLAINABLE tool
-Reference implementation ("what good looks like") for her committed Route A.
-
-Route A (her words): a deployable rainfall tool that goes beyond model
-comparison by delivering (1) calibrated rain probabilities, (2) a
-cost-sensitive decision threshold from an explicit cost matrix, and
-(3) per-prediction SHAP explanations. The four-model baseline is the shared
-spine either route would use.
-
-This script is the whole pipeline, leakage-safe, seed-fixed, end to end:
-  1. Data ...... real weatherAUS if WEATHERAUS_CSV is set, else a realistic
-                 synthetic proxy (~22% "rain tomorrow") so it always runs.
-  2. Baseline .. LogisticRegression / DecisionTree / RandomForest / XGBoost,
-                 fixed seed, in sklearn Pipelines (scaling only where needed).
-  3. Harness ... PR-AUC headline (+ ROC-AUC, Brier), per-class recall/precision,
-                 and k-fold mean +/- sd PR-AUC. PR-AUC is the right headline on
-                 an imbalanced target, not accuracy.
-  4. Calibrate . Platt (sigmoid) and isotonic on the best base model; reliability
-                 curve + Brier + ECE BEFORE and AFTER. Reliability figure saved.
-  5. Cost ...... expected-cost threshold from an explicit cost matrix
-                 (missed-rain FN vs false-alarm FP), plus a SENSITIVITY SWEEP
-                 over FN:FP ratios; chosen operating point marked on the PR curve.
-  6. Explain ... per-prediction SHAP for sample instances (TreeExplainer for tree
-                 models, LinearExplainer for LogReg); importance fallback if no shap.
-
-Run:
-    pip install scikit-learn xgboost shap matplotlib pandas numpy --break-system-packages
-    python3 rainfall_reference.py                 # synthetic proxy
-    WEATHERAUS_CSV=/path/weatherAUS.csv python3 rainfall_reference.py   # real data
-
-Outputs: results/ (metrics, calibration, cost sweep) and figures/ (reliability,
-PR curve with operating point, SHAP summary).
-======================================================================
-"""
 import os
 import warnings
 import numpy as np
@@ -60,8 +24,11 @@ warnings.filterwarnings("ignore")
 SEED = 42
 np.random.seed(SEED)
 ROOT = os.path.dirname(os.path.abspath(__file__))
-RES = os.path.join(ROOT, "results"); os.makedirs(RES, exist_ok=True)
-FIG = os.path.join(ROOT, "figures"); os.makedirs(FIG, exist_ok=True)
+# OUT_DIR lets the evidence pack send SHAP outputs to out_eval/ (one authoritative folder).
+_OUT = os.environ.get("OUT_DIR") or ROOT
+RES = os.path.join(_OUT, "results"); os.makedirs(RES, exist_ok=True)
+FIG = os.path.join(_OUT, "figures"); os.makedirs(FIG, exist_ok=True)
+HEADLINE_RATIO = 5   # FN:FP = 5:1 (flood pre-warning) is the ONE headline ratio
 
 try:
     from xgboost import XGBClassifier
@@ -271,18 +238,18 @@ def cost_analysis(y, p):
             "false_alarm_rate": round(((yhat == 1) & (y == 0)).sum() / max((y == 0).sum(), 1), 3),
             "missed_rain_rate": round(((yhat == 0) & (y == 1)).sum() / max((y == 1).sum(), 1), 3),
         })
-        if ratio == 3:
+        if ratio == HEADLINE_RATIO:
             chosen_default = (t, yhat)
     sweep = pd.DataFrame(rows)
     sweep.to_csv(os.path.join(RES, "cost_threshold_sweep.csv"), index=False)
 
-    # PR curve with the chosen (3:1) operating point marked
+    # PR curve with the chosen (headline 5:1) operating point marked
     prec, rec, _ = precision_recall_curve(y, p)
     t_star, yhat_star = chosen_default
     plt.figure(figsize=(6, 5))
     plt.plot(rec, prec, lw=2, label="PR curve")
     plt.scatter([recall_score(y, yhat_star)], [precision_score(y, yhat_star, zero_division=0)],
-                color="red", zorder=5, label=f"cost-optimal @ FN:FP=3:1 (t={t_star:.2f})")
+                color="red", zorder=5, label=f"cost-optimal @ FN:FP={HEADLINE_RATIO}:1 (t={t_star:.2f})")
     plt.xlabel("recall (rain)"); plt.ylabel("precision (rain)")
     plt.title("PR curve + cost-sensitive operating point")
     plt.legend(); plt.tight_layout()
@@ -368,7 +335,7 @@ def main():
     print("\n[5] Cost-sensitive threshold + sensitivity sweep")
     sweep, t_star = cost_analysis(yte, p_cal)
     print(sweep.to_string(index=False))
-    print(f"Recommended operating threshold at FN:FP=3:1 -> t={t_star:.2f} "
+    print(f"Recommended operating threshold at FN:FP={HEADLINE_RATIO}:1 -> t={t_star:.2f} "
           "(state the ratio as an assumption; report the sweep, not one number).")
 
     print("\n[6] SHAP explanations")

@@ -1,23 +1,3 @@
-#!/usr/bin/env python3
-"""
-Week-3 EXAMINER-GRADE evidence pack, built on Upasana's OWN pipeline
-(rainfall_reference.py: same features, same models/hyper-parameters, same 75/25
-stratified split with seed 42, same ECE and expected-cost functions), so that every
-number lines up with her frozen results table and the deployed tool.
-
-It follows the structure of the supervisor's rainfall_eval_pack.py and adds:
-  * 95% bootstrap CIs on the held-out set for ALL four models
-    (PR-AUC, ROC-AUC, Brier, rain-recall @0.5) + paired-bootstrap PR-AUC differences
-  * 5-fold CV mean +/- sd for ALL metrics (not just PR-AUC)
-  * Brier / ECE before-after with bootstrap CIs (is the calibration gain real or noise?)
-  * cost-ratio sweep with raw counts and expected cost, chosen operating point (5:1)
-    with CIs, confusion matrices at 0.5 vs cost-optimal threshold
-
-Run (Windows PowerShell, from the project folder):
-    $env:WEATHERAUS_CSV="data\\weatherAUS.csv"; python rainfall_eval_pack_hers.py
-Needs rainfall_reference.py in the same folder. Outputs: results/ and figures/
-(set OUT_DIR to write somewhere else).
-"""
 import os, sys, json, time, warnings
 import numpy as np
 import pandas as pd
@@ -25,7 +5,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from sklearn.base import clone
-from sklearn.model_selection import train_test_split, StratifiedKFold
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_predict
 from sklearn.calibration import CalibratedClassifierCV, calibration_curve
 from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score_loss,
                              precision_recall_curve, recall_score, precision_score,
@@ -62,6 +42,7 @@ def main():
     X, y = df[rr.FEATURES], df["RainTomorrow"].astype(int)
     Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.25, stratify=y, random_state=SEED)
     yt = yte.values
+    ytr_v = ytr.values
     info = {"rows_used": int(len(df)), "n_train": int(len(Xtr)), "n_test": int(len(Xte)),
             "positive_rate_all": float(y.mean()), "positive_rate_train": float(ytr.mean()),
             "positive_rate_test": float(yte.mean()), "xgboost": rr.HAS_XGB,
@@ -147,10 +128,22 @@ def main():
 
     # ---------- D. calibration (before/after) with CIs ----------
     cal_probs = {"uncalibrated": ptest[best]}
+    oof = {}                       # out-of-fold calibrated probabilities on the TRAIN split
     for method in ["sigmoid", "isotonic"]:
         cc = CalibratedClassifierCV(fitted[best], method=method, cv=5).fit(Xtr, ytr)
         cal_probs[method] = cc.predict_proba(Xte)[:, 1]
         log("calibrated", method)
+        oof[method] = cross_val_predict(CalibratedClassifierCV(clone(fitted[best]), method=method, cv=5),
+                                        Xtr, ytr, cv=skf, method="predict_proba")[:, 1]
+        log("train out-of-fold predictions", method)
+
+    # choose the calibration method on TRAIN out-of-fold ECE (not on the test set)
+    oof_ece = {m: float(rr.ece(ytr_v, oof[m])) for m in oof}
+    chosen = min(oof_ece, key=oof_ece.get)
+    pcal = cal_probs[chosen]       # test-set probabilities, used only to REPORT results
+    p_sel = oof[chosen]            # train out-of-fold probabilities, used to SELECT the threshold
+    log("calibration carried forward (chosen on train OOF ECE):", chosen, {k: round(v, 4) for k, v in oof_ece.items()})
+
     cal_boot = {k: {"brier": [], "ece": []} for k in cal_probs}
     for idx in idxs:
         yb = yt[idx]
@@ -182,31 +175,33 @@ def main():
     plt.legend(); plt.tight_layout()
     plt.savefig(os.path.join(FIG, "reliability_calibration.png"), dpi=150); plt.close()
 
-    chosen = min(["sigmoid", "isotonic"], key=lambda m: rr.ece(yt, cal_probs[m]))
-    pcal = cal_probs[chosen]
-    log("calibration carried forward:", chosen)
-
     # ---------- E. cost sweep, operating point, confusion matrices ----------
     def counts(p, t):
         yh = (p >= t).astype(int)
         tn, fp, fn, tp = confusion_matrix(yt, yh).ravel()
         return int(tn), int(fp), int(fn), int(tp)
 
+    def pick_threshold(ratio):
+        """Cost-optimal threshold chosen on TRAIN out-of-fold predictions only."""
+        return float(rr.expected_cost_threshold(ytr_v, p_sel, c_fn=ratio, c_fp=1.0))
+
     srows = []
     for ratio in [1, 2, 3, 5, 10]:
-        t = rr.expected_cost_threshold(yt, pcal, c_fn=ratio, c_fp=1.0)
+        t = pick_threshold(ratio)
+        t_oracle = float(rr.expected_cost_threshold(yt, pcal, c_fn=ratio, c_fp=1.0))   # comparison only
         tn, fp, fn, tp = counts(pcal, t)
         tn5, fp5, fn5, tp5 = counts(pcal, 0.5)
         cost_t = ratio * fn + fp; cost_05 = ratio * fn5 + fp5
-        srows.append({"FN:FP": f"{ratio}:1", "threshold": round(float(t), 3),
+        srows.append({"FN:FP": f"{ratio}:1", "threshold": round(t, 3),
                       "recall_rain": round(tp / (tp + fn), 3), "precision_rain": round(tp / (tp + fp), 3),
                       "false_alarm_rate": round(fp / (fp + tn), 3), "missed_rain_rate": round(fn / (fn + tp), 3),
                       "TP": tp, "FP": fp, "FN": fn, "TN": tn,
                       "expected_cost_per_1000_days": round(cost_t / len(yt) * 1000, 1),
                       "cost_per_1000_days_at_t0.5": round(cost_05 / len(yt) * 1000, 1),
-                      "cost_reduction_vs_t0.5_pct": round(100 * (cost_05 - cost_t) / cost_05, 1)})
+                      "cost_reduction_vs_t0.5_pct": round(100 * (cost_05 - cost_t) / cost_05, 1),
+                      "threshold_if_picked_on_test": round(t_oracle, 3)})
     sweep = pd.DataFrame(srows); sweep.to_csv(os.path.join(RES, "cost_sensitivity_sweep.csv"), index=False)
-    t_star = rr.expected_cost_threshold(yt, pcal, c_fn=DEFAULT_RATIO, c_fp=1.0)
+    t_star = pick_threshold(DEFAULT_RATIO)
     tn, fp, fn, tp = counts(pcal, t_star); tn5, fp5, fn5, tp5 = counts(pcal, 0.5)
 
     # bootstrap CIs at the chosen operating point (threshold held fixed)
@@ -237,7 +232,7 @@ def main():
     plt.axhline(yt.mean(), ls="--", color="grey", lw=1, label=f"no-skill ({yt.mean():.2f})")
     plt.scatter([tp5 / (tp5 + fn5)], [tp5 / (tp5 + fp5)], color="tab:orange", zorder=5, label="default threshold 0.50")
     plt.scatter([tp / (tp + fn)], [tp / (tp + fp)], color="red", zorder=6,
-                label=f"cost-optimal (FN:FP={DEFAULT_RATIO}:1, t={t_star:.3f})")
+                label=f"cost-optimal (FN:FP={DEFAULT_RATIO}:1, t={t_star:.3f}, chosen on train)")
     plt.xlabel("Recall (rain)"); plt.ylabel("Precision (rain)")
     plt.title("PR curve with chosen operating point"); plt.legend(loc="upper right", fontsize=8)
     plt.tight_layout(); plt.savefig(os.path.join(FIG, "pr_curve_operating_point.png"), dpi=150); plt.close()
@@ -259,6 +254,9 @@ def main():
         try: return d.to_markdown(index=False)
         except Exception: return d.to_string(index=False)
     info.update({"best_model": best, "calibration_carried_forward": chosen, "t_star": round(float(t_star), 4),
+                 "threshold_selection": "5-fold out-of-fold predictions on the TRAINING split only; "
+                                        "test set used once to report",
+                 "oof_ece_on_train": {k: round(v, 5) for k, v in oof_ece.items()},
                  "calibration_difference_uncal_minus_isotonic": cal_diff})
     json.dump(info, open(os.path.join(RES, "run_info.json"), "w"), indent=2)
     with open(os.path.join(RES, "results_pack_summary.md"), "w", encoding="utf-8") as f:
@@ -266,8 +264,11 @@ def main():
         f.write("## Baseline (held-out test, 95% bootstrap CIs; 5-fold CV mean ± sd on the training split)\n\n" + md(base) + "\n\n")
         f.write("## Paired PR-AUC differences\n\n" + md(pd.DataFrame(drows)) + "\n\n")
         f.write("## Calibration before/after (with CIs)\n\n" + md(pd.DataFrame(crow)) + "\n\n")
-        f.write("## Cost-ratio sensitivity\n\n" + md(sweep) + "\n\n")
+        f.write("## Cost-ratio sensitivity (thresholds chosen on train out-of-fold predictions)\n\n" + md(sweep) + "\n\n")
         f.write("## Chosen operating point\n\n" + md(pd.DataFrame([op])) + "\n")
+
+    # ---------- G. SHAP (global ranking + per-prediction examples) into the same folder ----------
+    rr.explain(fitted[best], Xtr, Xte, best)
     log("DONE")
 
 

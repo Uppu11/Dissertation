@@ -16,6 +16,11 @@
   "best_model": "XGBoost",
   "calibration_carried_forward": "isotonic",
   "t_star": 0.165,
+  "threshold_selection": "5-fold out-of-fold predictions on the TRAINING split only; test set used once to report",
+  "oof_ece_on_train": {
+    "sigmoid": 0.03224,
+    "isotonic": 0.00179
+  },
   "calibration_difference_uncal_minus_isotonic": {
     "ECE_uncal_minus_isotonic": 0.0009726118116554936,
     "ECE_diff_ci95": [
@@ -53,14 +58,14 @@ XGBoost uncalibrated 0.1090 [0.1069, 0.1110] 0.0050 [0.0040, 0.0093]  0.713
 XGBoost      sigmoid 0.1104 [0.1082, 0.1126] 0.0328 [0.0296, 0.0364]  0.713
 XGBoost     isotonic 0.1089 [0.1068, 0.1109] 0.0040 [0.0035, 0.0084]  0.713
 
-## Cost-ratio sensitivity
+## Cost-ratio sensitivity (thresholds chosen on train out-of-fold predictions)
 
-FN:FP  threshold  recall_rain  precision_rain  false_alarm_rate  missed_rain_rate   TP    FP   FN    TN  expected_cost_per_1000_days  cost_per_1000_days_at_t0.5  cost_reduction_vs_t0.5_pct
-  1:1      0.530        0.482           0.759             0.044             0.518 3842  1218 4127 26362                        150.4                       150.9                         0.3
-  2:1      0.345        0.646           0.634             0.108             0.354 5148  2969 2821 24611                        242.2                       261.7                         7.4
-  3:1      0.240        0.756           0.543             0.184             0.244 6026  5062 1943 22518                        306.4                       372.6                        17.8
-  5:1      0.165        0.843           0.457             0.289             0.157 6715  7972 1254 19608                        400.6                       594.3                        32.6
- 10:1      0.095        0.923           0.369             0.456             0.077 7357 12570  612 15010                        525.8                      1148.6                        54.2
+FN:FP  threshold  recall_rain  precision_rain  false_alarm_rate  missed_rain_rate   TP    FP   FN    TN  expected_cost_per_1000_days  cost_per_1000_days_at_t0.5  cost_reduction_vs_t0.5_pct  threshold_if_picked_on_test
+  1:1      0.495        0.509           0.737             0.053             0.491 4057  1448 3912 26132                        150.8                       150.9                         0.1                        0.530
+  2:1      0.330        0.659           0.622             0.116             0.341 5254  3192 2715 24388                        242.5                       261.7                         7.3                        0.345
+  3:1      0.245        0.749           0.549             0.178             0.251 5970  4912 1999 22668                        306.9                       372.6                        17.6                        0.240
+  5:1      0.165        0.843           0.457             0.289             0.157 6715  7972 1254 19608                        400.6                       594.3                        32.6                        0.165
+ 10:1      0.090        0.927           0.363             0.469             0.073 7385 12934  584 14646                        528.1                      1148.6                        54.0                        0.095
 
 ## Chosen operating point
 

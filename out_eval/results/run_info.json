@@ -13,6 +13,11 @@
   "best_model": "XGBoost",
   "calibration_carried_forward": "isotonic",
   "t_star": 0.165,
+  "threshold_selection": "5-fold out-of-fold predictions on the TRAINING split only; test set used once to report",
+  "oof_ece_on_train": {
+    "sigmoid": 0.03224,
+    "isotonic": 0.00179
+  },
   "calibration_difference_uncal_minus_isotonic": {
     "ECE_uncal_minus_isotonic": 0.0009726118116554936,
     "ECE_diff_ci95": [

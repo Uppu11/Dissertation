@@ -1,43 +1,3 @@
-"""
-======================================================================
-Upasana — Week 2 reference: from validated pipeline to a DEPLOYABLE,
-EXPLAINABLE rain tool ("what good looks like" for the product stage).
-
-Week 1 proved the science: 4-model baseline, PR-AUC harness, calibration,
-cost-sensitive threshold and per-prediction SHAP all running. Week 2 turns
-that into the *tool* her originality claim actually promises — one that a
-user (or an examiner) can run:
-
-    a day's weather features  ->  a CALIBRATED rain probability
-                              ->  a COST-BASED decision (issue a warning or not)
-                              ->  the TOP-3 SHAP reasons, in plain words.
-
-The move from notebook to tool is three things this file demonstrates:
-  1. TRAIN ONCE, PERSIST AN ARTIFACT. train_and_save() fits the baseline,
-     picks the best model by CV PR-AUC, calibrates it (Platt/isotonic),
-     derives the cost-optimal threshold from an explicit FN:FP assumption,
-     and saves ONE self-describing artifact (model/rain_tool.joblib) plus a
-     MODEL_CARD.md. Nothing is re-fit at prediction time.
-  2. A CLEAN INFERENCE PATH. RainTool.predict(features) loads the artifact
-     and returns a decision object — probability, decision, the threshold and
-     the assumption behind it, and the per-prediction SHAP reasons. This is
-     the function a CLI, a Streamlit page or an API would all call.
-  3. HONEST EXPLANATIONS AT INFERENCE. SHAP runs on the deployed model's base
-     estimator (TreeExplainer) for each single prediction — not just a global
-     summary — so every decision carries its own "why".
-
-Run:
-    pip install scikit-learn xgboost shap joblib matplotlib pandas numpy --break-system-packages
-    python3 rainfall_tool.py train                 # fits + saves model/rain_tool.joblib + MODEL_CARD.md
-    python3 rainfall_tool.py predict --example      # one worked prediction -> sample_prediction.json
-    python3 rainfall_tool.py batch --csv days.csv   # score many days -> batch_scored_example.csv
-    WEATHERAUS_CSV=/path/weatherAUS.csv python3 rainfall_tool.py train   # real data
-
-Numbers are on the synthetic weatherAUS-like proxy unless WEATHERAUS_CSV is set.
-The tool, the artifact and the inference contract are the deliverable — not the
-specific figures.
-======================================================================
-"""
 import os
 import sys
 import json
@@ -49,6 +9,7 @@ import numpy as np
 import pandas as pd
 import joblib
 
+from sklearn.base import clone
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.impute import SimpleImputer
@@ -56,7 +17,8 @@ from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
+from sklearn.model_selection import (train_test_split, StratifiedKFold, cross_val_score,
+                                     cross_val_predict)
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score_loss,
                              recall_score, precision_score)
@@ -219,8 +181,9 @@ def train_and_save(fn_fp=DEFAULT_FN_FP):
     print(baseline.to_string(index=False))
     print(f"\nBest base model by CV PR-AUC: {best_name}")
 
-    # calibrate (pick lower-ECE of Platt/isotonic)
-    cal_rows, cal_probs = [], {}
+    # calibrate. Test-set Brier/ECE are REPORTED for both methods, but the method is
+    # CHOSEN on out-of-fold ECE computed on the TRAINING split (no test-set selection).
+    cal_rows, cal_probs, oof = [], {}, {}
     p_raw = base_model.predict_proba(Xte)[:, 1]
     cal_rows.append({"calibration": "uncalibrated", "Brier": round(brier_score_loss(yte, p_raw), 4),
                      "ECE": round(_ece(yte.values, p_raw), 4)})
@@ -230,23 +193,26 @@ def train_and_save(fn_fp=DEFAULT_FN_FP):
         cal_probs[method] = (cal, pc)
         cal_rows.append({"calibration": method, "Brier": round(brier_score_loss(yte, pc), 4),
                          "ECE": round(_ece(yte.values, pc), 4)})
-    best_cal = min(cal_probs, key=lambda m: _ece(yte.values, cal_probs[m][1]))
+        oof[method] = cross_val_predict(CalibratedClassifierCV(clone(base_model), method=method, cv=5),
+                                        Xtr, ytr, cv=skf, method="predict_proba")[:, 1]
+    oof_ece = {m: _ece(ytr.values, oof[m]) for m in oof}
+    best_cal = min(oof_ece, key=oof_ece.get)
     calibrated_model, p_cal = cal_probs[best_cal]
     cal_df = pd.DataFrame(cal_rows)
-    print("\nCalibration (lower ECE is better):")
+    print("\nCalibration on the test set (reported; lower ECE is better):")
     print(cal_df.to_string(index=False))
-    print(f"Chosen calibration: {best_cal}")
+    print(f"Chosen calibration (by train out-of-fold ECE {({k: round(v, 4) for k, v in oof_ece.items()})}): {best_cal}")
 
-    # cost-optimal threshold on the calibrated probabilities
-    threshold = _expected_cost_threshold(yte, p_cal, c_fn=fn_fp, c_fp=1.0)
+    # cost-optimal threshold chosen on TRAIN out-of-fold predictions, applied once to test
+    threshold = _expected_cost_threshold(ytr.values, oof[best_cal], c_fn=fn_fp, c_fp=1.0)
     yhat = (p_cal >= threshold).astype(int)
     op = {"threshold": round(threshold, 3),
           "recall_rain": round(recall_score(yte, yhat), 3),
           "precision_rain": round(precision_score(yte, yhat, zero_division=0), 3),
           "false_alarm_rate": round(((yhat == 1) & (yte.values == 0)).sum() / max((yte.values == 0).sum(), 1), 3),
           "missed_rain_rate": round(((yhat == 0) & (yte.values == 1)).sum() / max((yte.values == 1).sum(), 1), 3)}
-    print(f"\nCost-optimal threshold @ FN:FP={fn_fp:.0f}:1 -> t={threshold:.3f}  "
-          f"(recall_rain={op['recall_rain']}, false_alarm={op['false_alarm_rate']})")
+    print(f"\nCost-optimal threshold @ FN:FP={fn_fp:.0f}:1 chosen on TRAIN -> t={threshold:.3f}  "
+          f"(test: recall_rain={op['recall_rain']}, false_alarm={op['false_alarm_rate']})")
 
     # global driver ranking (for the model card) via SHAP on the base model
     drivers = _global_drivers(base_model, Xtr, Xte)
@@ -261,6 +227,7 @@ def train_and_save(fn_fp=DEFAULT_FN_FP):
         "best_name": best_name,
         "calibration": best_cal,
         "threshold": float(threshold),
+        "threshold_selection": "5-fold out-of-fold predictions on the training split",
         "fn_fp": float(fn_fp),
         "features": FEATURES,
         "operating_point": op,
@@ -270,7 +237,7 @@ def train_and_save(fn_fp=DEFAULT_FN_FP):
         "trained_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "data_source": "real weatherAUS" if os.environ.get("WEATHERAUS_CSV") else "synthetic proxy",
         "seed": SEED,
-        "schema_version": "week2-v1",
+        "schema_version": "week2-v2",
     }
     joblib.dump(bundle, ARTIFACT)
     print(f"\nSaved artifact -> {ARTIFACT}")
@@ -413,6 +380,8 @@ def _write_model_card(b):
         f"- **Calibration:** {b['calibration']} (probabilities are calibrated, not raw scores).",
         f"- **Decision threshold:** {b['threshold']:.3f}, derived from an explicit cost assumption "
         f"of **FN:FP = {b['fn_fp']:.0f}:1** (a missed rain-day is {b['fn_fp']:.0f}x costlier than a false alarm).",
+        f"- **How the threshold was chosen:** {b['threshold_selection']} (not on the test set); "
+        "the test set is used once to report the operating point below.",
         "- **Explainer:** per-prediction SHAP on the deployed model's base estimator.",
         "",
         "## Operating point (held-out test)",
@@ -423,7 +392,7 @@ def _write_model_card(b):
         f"{drv}",
         "",
         "## Key limitations",
-        "- The cost ratio is an **assumption**, not a measured cost — report the sensitivity sweep (Week 1) alongside it.",
+        "- The cost ratio is an **assumption**, not a measured cost — report the sensitivity sweep alongside it.",
         "- Trained on weatherAUS; **regional transfer to Nepal is not validated** and is documented as future work.",
         "- Calibration was already near-perfect on the base model, so the calibrated layer is a modest, honest gain.",
         "",
@@ -434,7 +403,7 @@ def _write_model_card(b):
         "python3 rainfall_tool.py batch --csv days.csv",
         "```",
     ]
-    with open(os.path.join(ROOT, "MODEL_CARD.md"), "w") as f:
+    with open(os.path.join(ROOT, "MODEL_CARD.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
 
 
