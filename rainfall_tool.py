@@ -152,6 +152,28 @@ def _expected_cost_threshold(y, p, c_fn, c_fp=1.0):
     return float(best_t)
 
 
+def select_calibration(y, oof, ece_fn, n_boot=200, seed=SEED):
+    """Parsimony rule on TRAINING out-of-fold predictions (same rule as rainfall_eval_pack.py).
+    Keep the plain (uncalibrated) model unless a calibration method lowers ECE and the
+    paired-bootstrap 95% CI of the improvement excludes zero. If several qualify, take the lowest ECE."""
+    y = np.asarray(y); n = len(y); rng = np.random.default_rng(seed)
+    methods = [m for m in oof if m != "uncalibrated"]
+    diffs = {m: [] for m in methods}
+    for _ in range(n_boot):
+        i = rng.integers(0, n, n)
+        e0 = ece_fn(y[i], oof["uncalibrated"][i])
+        for m in methods:
+            diffs[m].append(e0 - ece_fn(y[i], oof[m][i]))
+    e_base = float(ece_fn(y, oof["uncalibrated"]))
+    qualified = []
+    for m in methods:
+        lo = np.percentile(diffs[m], 2.5)
+        e_m = float(ece_fn(y, oof[m]))
+        if lo > 0:
+            qualified.append((e_m, m))
+    return (min(qualified)[1] if qualified else "uncalibrated"), e_base
+
+
 # ----------------------------------------------------------------------
 # TRAIN ONCE, PERSIST ONE SELF-DESCRIBING ARTIFACT
 # ----------------------------------------------------------------------
@@ -187,6 +209,8 @@ def train_and_save(fn_fp=DEFAULT_FN_FP):
     p_raw = base_model.predict_proba(Xte)[:, 1]
     cal_rows.append({"calibration": "uncalibrated", "Brier": round(brier_score_loss(yte, p_raw), 4),
                      "ECE": round(_ece(yte.values, p_raw), 4)})
+    cal_probs["uncalibrated"] = (base_model, p_raw)       # candidate 0: no calibration
+    oof["uncalibrated"] = cross_val_predict(clone(base_model), Xtr, ytr, cv=skf, method="predict_proba")[:, 1]
     for method in ["sigmoid", "isotonic"]:
         cal = CalibratedClassifierCV(base_model, method=method, cv=5).fit(Xtr, ytr)
         pc = cal.predict_proba(Xte)[:, 1]
@@ -196,12 +220,12 @@ def train_and_save(fn_fp=DEFAULT_FN_FP):
         oof[method] = cross_val_predict(CalibratedClassifierCV(clone(base_model), method=method, cv=5),
                                         Xtr, ytr, cv=skf, method="predict_proba")[:, 1]
     oof_ece = {m: _ece(ytr.values, oof[m]) for m in oof}
-    best_cal = min(oof_ece, key=oof_ece.get)
+    best_cal, _ = select_calibration(ytr.values, oof, _ece)
     calibrated_model, p_cal = cal_probs[best_cal]
     cal_df = pd.DataFrame(cal_rows)
     print("\nCalibration on the test set (reported; lower ECE is better):")
     print(cal_df.to_string(index=False))
-    print(f"Chosen calibration (by train out-of-fold ECE {({k: round(v, 4) for k, v in oof_ece.items()})}): {best_cal}")
+    print(f"Chosen (parsimony rule on train out-of-fold ECE {({k: round(v, 4) for k, v in oof_ece.items()})}): {best_cal}")
 
     # cost-optimal threshold chosen on TRAIN out-of-fold predictions, applied once to test
     threshold = _expected_cost_threshold(ytr.values, oof[best_cal], c_fn=fn_fp, c_fp=1.0)
@@ -315,7 +339,8 @@ class RainTool:
             "cost_assumption": f"FN:FP = {self.b['fn_fp']:.0f}:1 (a missed rain-day costs "
                                f"{self.b['fn_fp']:.0f}x a false alarm)",
             "top_reasons": reasons,
-            "model": f"{self.b['best_name']} + {self.b['calibration']} calibration",
+            "model": (f"{self.b['best_name']} (no extra calibration needed)" if self.b["calibration"] == "uncalibrated"
+                      else f"{self.b['best_name']} + {self.b['calibration']} calibration"),
             "note": "Probability is calibrated; decision uses the cost-optimal threshold. "
                     "Reasons are per-prediction SHAP contributions on the deployed model.",
         }
@@ -377,7 +402,8 @@ def _write_model_card(b):
         "",
         "## What is inside the artifact (`model/rain_tool.joblib`)",
         f"- **Deployed model:** {b['best_name']} (chosen by 5-fold CV PR-AUC).",
-        f"- **Calibration:** {b['calibration']} (probabilities are calibrated, not raw scores).",
+        (f"- **Calibration:** none added. On training out-of-fold data no calibration method improved ECE significantly, so the plain model is used (its probabilities were already well calibrated)." if b["calibration"] == "uncalibrated"
+         else f"- **Calibration:** {b['calibration']}, chosen because it lowered out-of-fold ECE on the training data by a margin whose 95% interval excludes zero (the plain model is the simpler alternative)."),
         f"- **Decision threshold:** {b['threshold']:.3f}, derived from an explicit cost assumption "
         f"of **FN:FP = {b['fn_fp']:.0f}:1** (a missed rain-day is {b['fn_fp']:.0f}x costlier than a false alarm).",
         f"- **How the threshold was chosen:** {b['threshold_selection']} (not on the test set); "
@@ -394,7 +420,7 @@ def _write_model_card(b):
         "## Key limitations",
         "- The cost ratio is an **assumption**, not a measured cost — report the sensitivity sweep alongside it.",
         "- Trained on weatherAUS; **regional transfer to Nepal is not validated** and is documented as future work.",
-        "- Calibration was already near-perfect on the base model, so the calibrated layer is a modest, honest gain.",
+        "- Calibration was already near-perfect on the base model, so any calibration layer is a small gain; on the held-out test set the difference was not statistically significant.",
         "",
         "## How to run",
         "```",

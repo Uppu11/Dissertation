@@ -37,6 +37,34 @@ def ci_str(lo, hi, nd=3):
     return f"[{lo:.{nd}f}, {hi:.{nd}f}]"
 
 
+def select_calibration(y, oof, ece_fn, n_boot=200, seed=42):
+    """Parsimony rule on TRAINING out-of-fold predictions.
+    Start from the uncalibrated model; switch to a calibration method only if it lowers ECE and the
+    paired-bootstrap 95% CI of the ECE improvement excludes zero. If several qualify, take the lowest ECE."""
+    y = np.asarray(y); n = len(y); rng = np.random.default_rng(seed)
+    methods = [m for m in oof if m != "uncalibrated"]
+    diffs = {m: [] for m in methods}
+    for _ in range(n_boot):
+        i = rng.integers(0, n, n)
+        e0 = ece_fn(y[i], oof["uncalibrated"][i])
+        for m in methods:
+            diffs[m].append(e0 - ece_fn(y[i], oof[m][i]))
+    e_base = float(ece_fn(y, oof["uncalibrated"]))
+    info = {"uncalibrated_oof_ece": round(e_base, 5)}
+    qualified = []
+    for m in methods:
+        lo, hi = np.percentile(diffs[m], [2.5, 97.5])
+        e_m = float(ece_fn(y, oof[m]))
+        ok = bool(lo > 0)
+        info[m] = {"oof_ece": round(e_m, 5), "improvement_vs_uncalibrated": round(e_base - e_m, 5),
+                   "improvement_ci95": [round(float(lo), 5), round(float(hi), 5)], "qualifies": ok}
+        if ok:
+            qualified.append((e_m, m))
+    chosen = min(qualified)[1] if qualified else "uncalibrated"
+    info["chosen"] = chosen
+    return chosen, info
+
+
 def main():
     df = rr.load_data()
     X, y = df[rr.FEATURES], df["RainTomorrow"].astype(int)
@@ -128,7 +156,10 @@ def main():
 
     # ---------- D. calibration (before/after) with CIs ----------
     cal_probs = {"uncalibrated": ptest[best]}
-    oof = {}                       # out-of-fold calibrated probabilities on the TRAIN split
+    oof = {}                       # out-of-fold probabilities on the TRAIN split, one entry per candidate
+    # candidate 0: NO calibration (the plain model), so that calibration must earn its place
+    oof["uncalibrated"] = cross_val_predict(clone(fitted[best]), Xtr, ytr, cv=skf, method="predict_proba")[:, 1]
+    log("train out-of-fold predictions uncalibrated")
     for method in ["sigmoid", "isotonic"]:
         cc = CalibratedClassifierCV(fitted[best], method=method, cv=5).fit(Xtr, ytr)
         cal_probs[method] = cc.predict_proba(Xte)[:, 1]
@@ -137,12 +168,15 @@ def main():
                                         Xtr, ytr, cv=skf, method="predict_proba")[:, 1]
         log("train out-of-fold predictions", method)
 
-    # choose the calibration method on TRAIN out-of-fold ECE (not on the test set)
+    # choose among {uncalibrated, sigmoid, isotonic} on TRAIN out-of-fold ECE (not on the test set).
+    # Parsimony rule: keep the plain model unless a calibration method lowers ECE by an amount whose
+    # paired-bootstrap 95% interval excludes zero.
+    chosen, sel_info = select_calibration(ytr_v, oof, rr.ece, seed=SEED)
     oof_ece = {m: float(rr.ece(ytr_v, oof[m])) for m in oof}
-    chosen = min(oof_ece, key=oof_ece.get)
     pcal = cal_probs[chosen]       # test-set probabilities, used only to REPORT results
     p_sel = oof[chosen]            # train out-of-fold probabilities, used to SELECT the threshold
-    log("calibration carried forward (chosen on train OOF ECE):", chosen, {k: round(v, 4) for k, v in oof_ece.items()})
+    log("calibration carried forward (chosen on train OOF ECE, parsimony rule):", chosen, {k: round(v, 4) for k, v in oof_ece.items()})
+    log("calibration selection detail:", sel_info)
 
     cal_boot = {k: {"brier": [], "ece": []} for k in cal_probs}
     for idx in idxs:
@@ -228,7 +262,7 @@ def main():
     # PR curve with operating point(s)
     prec, rec, _ = precision_recall_curve(yt, pcal)
     plt.figure(figsize=(6.2, 5))
-    plt.plot(rec, prec, lw=2, label=f"{best} (calibrated: {chosen})")
+    plt.plot(rec, prec, lw=2, label=f"{best} ({'no calibration' if chosen == 'uncalibrated' else 'calibrated: ' + chosen})")
     plt.axhline(yt.mean(), ls="--", color="grey", lw=1, label=f"no-skill ({yt.mean():.2f})")
     plt.scatter([tp5 / (tp5 + fn5)], [tp5 / (tp5 + fp5)], color="tab:orange", zorder=5, label="default threshold 0.50")
     plt.scatter([tp / (tp + fn)], [tp / (tp + fp)], color="red", zorder=6,
@@ -257,6 +291,7 @@ def main():
                  "threshold_selection": "5-fold out-of-fold predictions on the TRAINING split only; "
                                         "test set used once to report",
                  "oof_ece_on_train": {k: round(v, 5) for k, v in oof_ece.items()},
+                 "calibration_selection": sel_info,
                  "calibration_difference_uncal_minus_isotonic": cal_diff})
     json.dump(info, open(os.path.join(RES, "run_info.json"), "w"), indent=2)
     with open(os.path.join(RES, "results_pack_summary.md"), "w", encoding="utf-8") as f:

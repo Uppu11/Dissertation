@@ -1,0 +1,22 @@
+{
+  "source": "real weatherAUS",
+  "rows_used": 142193,
+  "n_locations": 49,
+  "date_min": "2007-11-01",
+  "date_max": "2017-06-25",
+  "n_boot": 1000,
+  "seed": 42,
+  "gap_days": 1,
+  "time_split": {
+    "train_from": "2007-11-01",
+    "train_to": "2015-06-12",
+    "test_from": "2015-06-14",
+    "test_to": "2017-06-25",
+    "n_train": 106653,
+    "n_test": 35493,
+    "positive_rate_train": 0.2248,
+    "positive_rate_test": 0.2226,
+    "no_skill_pr_auc_test": 0.2226
+  },
+  "time_split_best_model": "XGBoost"
+}

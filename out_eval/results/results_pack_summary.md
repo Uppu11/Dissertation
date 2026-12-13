@@ -14,12 +14,35 @@
   "sklearn": "1.9.0",
   "xgboost_version": "3.4.1",
   "best_model": "XGBoost",
-  "calibration_carried_forward": "isotonic",
-  "t_star": 0.165,
+  "calibration_carried_forward": "uncalibrated",
+  "t_star": 0.16,
   "threshold_selection": "5-fold out-of-fold predictions on the TRAINING split only; test set used once to report",
   "oof_ece_on_train": {
+    "uncalibrated": 0.00385,
     "sigmoid": 0.03224,
     "isotonic": 0.00179
+  },
+  "calibration_selection": {
+    "uncalibrated_oof_ece": 0.00385,
+    "sigmoid": {
+      "oof_ece": 0.03224,
+      "improvement_vs_uncalibrated": -0.02839,
+      "improvement_ci95": [
+        -0.02931,
+        -0.02669
+      ],
+      "qualifies": false
+    },
+    "isotonic": {
+      "oof_ece": 0.00179,
+      "improvement_vs_uncalibrated": 0.00206,
+      "improvement_ci95": [
+        -0.00053,
+        0.00338
+      ],
+      "qualifies": false
+    },
+    "chosen": "uncalibrated"
   },
   "calibration_difference_uncal_minus_isotonic": {
     "ECE_uncal_minus_isotonic": 0.0009726118116554936,
@@ -61,13 +84,13 @@ XGBoost     isotonic 0.1089 [0.1068, 0.1109] 0.0040 [0.0035, 0.0084]  0.713
 ## Cost-ratio sensitivity (thresholds chosen on train out-of-fold predictions)
 
 FN:FP  threshold  recall_rain  precision_rain  false_alarm_rate  missed_rain_rate   TP    FP   FN    TN  expected_cost_per_1000_days  cost_per_1000_days_at_t0.5  cost_reduction_vs_t0.5_pct  threshold_if_picked_on_test
-  1:1      0.495        0.509           0.737             0.053             0.491 4057  1448 3912 26132                        150.8                       150.9                         0.1                        0.530
-  2:1      0.330        0.659           0.622             0.116             0.341 5254  3192 2715 24388                        242.5                       261.7                         7.3                        0.345
-  3:1      0.245        0.749           0.549             0.178             0.251 5970  4912 1999 22668                        306.9                       372.6                        17.6                        0.240
-  5:1      0.165        0.843           0.457             0.289             0.157 6715  7972 1254 19608                        400.6                       594.3                        32.6                        0.165
- 10:1      0.090        0.927           0.363             0.469             0.073 7385 12934  584 14646                        528.1                      1148.6                        54.0                        0.095
+  1:1      0.480        0.514           0.730             0.055             0.486 4095  1515 3874 26065                        151.6                       150.3                        -0.8                        0.495
+  2:1      0.330        0.653           0.626             0.113             0.347 5205  3106 2764 24474                        242.9                       262.5                         7.5                        0.315
+  3:1      0.245        0.741           0.554             0.172             0.259 5905  4755 2064 22825                        307.9                       374.6                        17.8                        0.235
+  5:1      0.160        0.841           0.457             0.289             0.159 6702  7957 1267 19623                        402.0                       598.9                        32.9                        0.175
+ 10:1      0.090        0.929           0.362             0.474             0.071 7406 13065  563 14515                        525.9                      1159.7                        54.7                        0.095
 
 ## Chosen operating point
 
 FN:FP  threshold  recall_rain    recall_ci95  false_alarm_rate false_alarm_ci95  precision_rain precision_ci95  cost_reduction_vs_t0.5_pct cost_reduction_ci95
-  5:1      0.165        0.843 [0.834, 0.850]             0.289   [0.284, 0.294]           0.457 [0.450, 0.466]                        32.6        [30.8, 34.6]
+  5:1       0.16        0.841 [0.833, 0.849]             0.289   [0.283, 0.294]           0.457 [0.450, 0.466]                        32.9        [31.1, 34.7]

@@ -1,0 +1,5 @@
+split,model,PR_AUC_time_split,PR_AUC_random_split,PR_AUC_95CI,ROC_AUC,Brier,ECE_uncalibrated
+"time-ordered (train earlier, test later)",XGBoost,0.690,0.713,"[0.680, 0.700]",0.859,0.112,0.0069
+"time-ordered (train earlier, test later)",RandomForest,0.675,0.702,"[0.665, 0.686]",0.851,0.115,0.0124
+"time-ordered (train earlier, test later)",LogReg,0.646,0.667,"[0.635, 0.657]",0.841,0.154,0.1661
+"time-ordered (train earlier, test later)",DecisionTree,0.630,0.649,"[0.619, 0.641]",0.830,0.160,0.1738

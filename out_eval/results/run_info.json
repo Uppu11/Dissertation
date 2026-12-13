@@ -11,12 +11,35 @@
   "sklearn": "1.9.0",
   "xgboost_version": "3.4.1",
   "best_model": "XGBoost",
-  "calibration_carried_forward": "isotonic",
-  "t_star": 0.165,
+  "calibration_carried_forward": "uncalibrated",
+  "t_star": 0.16,
   "threshold_selection": "5-fold out-of-fold predictions on the TRAINING split only; test set used once to report",
   "oof_ece_on_train": {
+    "uncalibrated": 0.00385,
     "sigmoid": 0.03224,
     "isotonic": 0.00179
+  },
+  "calibration_selection": {
+    "uncalibrated_oof_ece": 0.00385,
+    "sigmoid": {
+      "oof_ece": 0.03224,
+      "improvement_vs_uncalibrated": -0.02839,
+      "improvement_ci95": [
+        -0.02931,
+        -0.02669
+      ],
+      "qualifies": false
+    },
+    "isotonic": {
+      "oof_ece": 0.00179,
+      "improvement_vs_uncalibrated": 0.00206,
+      "improvement_ci95": [
+        -0.00053,
+        0.00338
+      ],
+      "qualifies": false
+    },
+    "chosen": "uncalibrated"
   },
   "calibration_difference_uncal_minus_isotonic": {
     "ECE_uncal_minus_isotonic": 0.0009726118116554936,

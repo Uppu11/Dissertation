@@ -1,0 +1,5 @@
+split,model,PR_AUC_location_CV_mean,PR_AUC_location_CV_sd,per_fold
+location-held-out 5-fold (GroupKFold by Location),XGBoost,0.695,0.013,"0.684, 0.698, 0.698, 0.717, 0.680"
+location-held-out 5-fold (GroupKFold by Location),RandomForest,0.683,0.010,"0.680, 0.683, 0.690, 0.697, 0.667"
+location-held-out 5-fold (GroupKFold by Location),LogReg,0.655,0.020,"0.649, 0.639, 0.652, 0.694, 0.642"
+location-held-out 5-fold (GroupKFold by Location),DecisionTree,0.627,0.020,"0.627, 0.619, 0.614, 0.666, 0.612"

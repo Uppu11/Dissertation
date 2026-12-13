@@ -12,9 +12,9 @@
     "RainToday": 1
   },
   "output": {
-    "rain_probability": 0.622,
+    "rain_probability": 0.645,
     "decision": "ISSUE RAIN WARNING",
-    "threshold": 0.165,
+    "threshold": 0.16,
     "cost_assumption": "FN:FP = 5:1 (a missed rain-day costs 5x a false alarm)",
     "top_reasons": [
       {
@@ -36,7 +36,7 @@
         "shap": 0.391
       }
     ],
-    "model": "XGBoost + isotonic calibration",
+    "model": "XGBoost (no extra calibration needed)",
     "note": "Probability is calibrated; decision uses the cost-optimal threshold. Reasons are per-prediction SHAP contributions on the deployed model."
   }
 }
