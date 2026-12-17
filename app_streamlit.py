@@ -16,7 +16,7 @@ from rainfall_tool import RainTool, FEATURES, EXAMPLE_DAY
 
 st.set_page_config(page_title="Rain tool — calibrated & cost-aware", page_icon="🌧️")
 st.title("🌧️ Will it rain tomorrow?")
-st.caption("Calibrated probability · cost-based decision · per-prediction reasons")
+st.caption("Rain probability · cost-based decision · per-prediction reasons")
 
 tool = RainTool()  # loads model/rain_tool.joblib once
 
@@ -30,7 +30,7 @@ vals["RainToday"] = 1 if st.sidebar.checkbox("Rain today?", value=bool(EXAMPLE_D
 if st.button("Assess", type="primary"):
     res = tool.predict(vals)
     p = res["rain_probability"]
-    st.metric("Calibrated rain probability", f"{p:.0%}")
+    st.metric("Rain probability", f"{p:.0%}")
     st.progress(min(max(p, 0.0), 1.0))
     if res["decision"].startswith("ISSUE"):
         st.error(f"**{res['decision']}** — probability {p:.0%} ≥ threshold {res['threshold']:.0%}")
